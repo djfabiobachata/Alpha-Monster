@@ -236,20 +236,20 @@ MixMainComponent::~MixMainComponent()
 void MixMainComponent::paint (juce::Graphics& g)
 {
     // all of this is static artwork: render once, then just blit it
-    backgroundCache.draw (g, getLocalBounds(), true, [this] (juce::Graphics& g)
+    backgroundCache.draw (g, getLocalBounds(), true, [this] (juce::Graphics& bg)
     {
         auto r = getLocalBounds().toFloat();
-        AlphaLookAndFeel::drawBodyBackground (g, r);
+        AlphaLookAndFeel::drawBodyBackground (bg, r);
         auto header = r.removeFromTop (78.0f);
-        g.setColour (theme::headerBg);
-        g.fillRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
-        g.drawRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f, 1.5f);
-        AlphaLookAndFeel::drawLogo (g, juce::Rectangle<float> (18.0f, 14.0f, 380.0f, 50.0f), "Mix  -  reference mixing");
+        bg.setColour (theme::headerBg);
+        bg.fillRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f);
+        bg.setColour (juce::Colours::black.withAlpha (0.5f));
+        bg.drawRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f, 1.5f);
+        AlphaLookAndFeel::drawLogo (bg, juce::Rectangle<float> (18.0f, 14.0f, 380.0f, 50.0f), "Mix  -  reference mixing");
 
         for (auto pt : { juce::Point<float> (8, 8), juce::Point<float> ((float) getWidth() - 8, 8),
                          juce::Point<float> (8, (float) getHeight() - 8), juce::Point<float> ((float) getWidth() - 8, (float) getHeight() - 8) })
-            AlphaLookAndFeel::drawScrew (g, pt, 4.5f);
+            AlphaLookAndFeel::drawScrew (bg, pt, 4.5f);
     });
 }
 

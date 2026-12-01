@@ -103,7 +103,7 @@ int main (int argc, char* argv[])
             for (int k = 0; k < 20; ++k) { juce::Image im (juce::Image::ARGB, surface.getWidth(), surface.getHeight(), true); juce::Graphics g (im); surface.paint (g); }
             costs.push_back ({ (juce::Time::getMillisecondCounterHiRes() - a) / 20.0, "MasterSurface::paint (background)" });
             std::sort (costs.begin(), costs.end(), [] (auto& x, auto& y) { return x.first > y.first; });
-            for (size_t i = 0; i < juce::jmin<size_t> (12, costs.size()); ++i)
+            for (size_t i = 0; i < std::min<size_t> (12, costs.size()); ++i)
                 std::cout << "   " << juce::String (costs[i].first, 2) << " ms  " << costs[i].second << std::endl;
         }
         {
