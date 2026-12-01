@@ -7,18 +7,49 @@ namespace am
 {
 
 //==============================================================================
+/** Renders static artwork once (at the real pixel scale) and reuses it.
+    Repainting a meter then costs an image blit instead of redrawing gradients,
+    textures and hundreds of lines. */
+class LayerCache
+{
+public:
+    void invalidate() noexcept { image = {}; }
+
+    template <typename Painter>
+    void draw (juce::Graphics& g, juce::Rectangle<int> area, bool opaque, Painter&& painter)
+    {
+        if (area.isEmpty()) return;
+        const float scale = juce::jlimit (0.25f, 8.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        const int w = juce::roundToInt ((float) area.getWidth() * scale), h = juce::roundToInt ((float) area.getHeight() * scale);
+        if (image.isNull() || image.getWidth() != w || image.getHeight() != h)
+        {
+            image = juce::Image (opaque ? juce::Image::RGB : juce::Image::ARGB, juce::jmax (1, w), juce::jmax (1, h), ! opaque);
+            juce::Graphics ig (image);
+            ig.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY())
+                                 .scaled ((float) w / (float) area.getWidth(), (float) h / (float) area.getHeight()));
+            painter (ig);
+        }
+        g.drawImage (image, area.toFloat());
+    }
+
+private:
+    juce::Image image;
+};
+
+//==============================================================================
 /** Oxblood module plate with a title strip; children go in getContentBounds(). */
 class ModulePanel : public juce::Component
 {
 public:
     explicit ModulePanel (juce::String titleText = {}) : title (std::move (titleText)) {}
-    void setTitle (const juce::String& t) { title = t; resized(); repaint(); }
+    void setTitle (const juce::String& t) { title = t; cache.invalidate(); resized(); repaint(); }
     juce::Rectangle<int> getContentBounds() const;
     void paint (juce::Graphics&) override;
     float titleHeight = 24.0f;
 
 private:
     juce::String title;
+    LayerCache cache;
 };
 
 //==============================================================================
@@ -28,14 +59,16 @@ class SevenSegmentDisplay : public juce::Component
 public:
     explicit SevenSegmentDisplay (int numCells = 5) : cells (numCells) {}
     void setText (const juce::String& t);
-    void setNumCells (int n) { cells = n; repaint(); }
-    void setColour (juce::Colour on) { onColour = on; repaint(); }
-    void setCaption (const juce::String& c) { caption = c; repaint(); }
+    void setNumCells (int n) { cells = n; ghost.invalidate(); repaint(); }
+    void setColour (juce::Colour on) { onColour = on; ghost.invalidate(); repaint(); }
+    void setCaption (const juce::String& c) { caption = c; ghost.invalidate(); repaint(); }
     void paint (juce::Graphics&) override;
 
 private:
     static uint8_t segmentsFor (juce::juce_wchar c);
-    void drawDigit (juce::Graphics&, juce::Rectangle<float> cell, uint8_t segs, bool dot);
+    void drawDigit (juce::Graphics&, juce::Rectangle<float> cell, uint8_t segs, bool dot, bool litOnly = false);
+    LayerCache ghost;   // bezel + unlit segments
+    int cachedCells = 0;
 
     juce::String text;
     juce::String caption;
@@ -94,6 +127,8 @@ private:
     bool inverted;
     float level, peak;
     int peakHold = 0;
+    int drawnLevel = -1, drawnPeak = -1;
+    int segmentIndex (float db) const;
     juce::String caption;
 };
 
@@ -139,6 +174,9 @@ public:
 
 protected:
     virtual void paintScreen (juce::Graphics&, juce::Rectangle<float> glass) = 0;
+
+private:
+    LayerCache under, over;
 };
 
 /** Log-frequency spectrum curves on a CRT (reference, your track, EQ...). */
@@ -154,8 +192,12 @@ public:
         juce::String name;
     };
 
-    void setCurves (std::vector<Curve> c) { curves = std::move (c); repaint(); }
-    void setRange (float minDb, float maxDb) { lo = minDb; hi = maxDb; repaint(); }
+    /** Static curves (grid, legend and these are cached as one layer). */
+    void setCurves (std::vector<Curve> c) { curves = std::move (c); staticLayer.invalidate(); repaint(); }
+    /** A fast-changing curve drawn on top without re-rendering the rest. */
+    void setLiveCurve (Curve c) { live = std::move (c); hasLive = true; repaint(); }
+    void clearLiveCurve() { hasLive = false; repaint(); }
+    void setRange (float minDb, float maxDb) { lo = minDb; hi = maxDb; staticLayer.invalidate(); repaint(); }
     bool showZeroLine = false;
 
 protected:
@@ -163,7 +205,14 @@ protected:
 
 private:
     float xFor (float hz, juce::Rectangle<float> r) const;
+    juce::Path pathFor (const Curve&, juce::Rectangle<float> r) const;
     std::vector<Curve> curves;
+    Curve live;
+    bool hasLive = false;
+public:
+    Curve liveLegend;   // name + colour shown in the cached legend
+private:
+    LayerCache staticLayer;
     float lo = -60.0f, hi = 0.0f;
 };
 
@@ -184,6 +233,7 @@ private:
     juce::AbstractFifo fifo { capacity };
     std::vector<float> bufL, bufR;
     std::vector<juce::Point<float>> points;
+    bool lastWasEmpty = false;
     std::atomic<float> correlation { 1.0f };
 };
 

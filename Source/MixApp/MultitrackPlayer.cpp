@@ -549,13 +549,17 @@ juce::String PlayerComponent::formatTime (double sec) const
 
 void PlayerComponent::paint (juce::Graphics& g)
 {
-    AlphaLookAndFeel::drawBodyBackground (g, getLocalBounds().toFloat());
-    auto top = getLocalBounds().removeFromTop (100).toFloat().reduced (6.0f);
-    g.setColour (theme::headerBg);
-    g.fillRoundedRectangle (top, 8.0f);
-    AlphaLookAndFeel::drawLogo (g, juce::Rectangle<float> (16.0f, 14.0f, 300.0f, 40.0f), "Player");
-    AlphaLookAndFeel::drawLegend (g, "LISTEN TO", juce::Rectangle<float> ((float) sectionButtons[0].getX(), 12.0f, 200.0f, 14.0f),
-                                  juce::Justification::centredLeft, 13.0f);
+    // all of this is static artwork: render once, then just blit it
+    backgroundCache.draw (g, getLocalBounds(), true, [this] (juce::Graphics& g)
+    {
+        AlphaLookAndFeel::drawBodyBackground (g, getLocalBounds().toFloat());
+        auto top = getLocalBounds().removeFromTop (100).toFloat().reduced (6.0f);
+        g.setColour (theme::headerBg);
+        g.fillRoundedRectangle (top, 8.0f);
+        AlphaLookAndFeel::drawLogo (g, juce::Rectangle<float> (16.0f, 14.0f, 300.0f, 40.0f), "Player");
+        AlphaLookAndFeel::drawLegend (g, "LISTEN TO", juce::Rectangle<float> ((float) sectionButtons[0].getX(), 12.0f, 200.0f, 14.0f),
+                                      juce::Justification::centredLeft, 13.0f);
+    });
 }
 
 void PlayerComponent::resized()

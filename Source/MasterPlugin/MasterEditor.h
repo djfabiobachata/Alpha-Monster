@@ -30,6 +30,11 @@ public:
 
     /** Forces all readouts to refresh (used by the snapshot tool). */
     void refreshAll();
+    void tickForBenchmark() { timerCallback(); }
+    std::vector<juce::Component*> animatedComponents()
+    {
+        return { &spectrum, &scope, &needle, &outL, &outR, &compGr, &limGr, &outShort, &outInt, (juce::Component*) refStrip.get() };
+    }
 
 private:
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -44,6 +49,7 @@ private:
     void status (const juce::String& line);
 
     MasterProcessor& proc;
+    LayerCache backgroundCache;
     std::unique_ptr<ReferenceStrip> refStrip;
 
     // header
@@ -53,6 +59,11 @@ private:
     juce::Slider inKnob, outKnob, mixKnob, boostKnob;
     juce::TextButton bypassButton { "BYPASS" };
     bool refStripPeaksMissing = true;
+    int frameCounter = 0;
+    bool forceStaticSpectrum = true;
+    std::vector<float> eqRespF, eqRespDb;
+    float eqRespAmount = -1.0f;
+    BandCurve eqRespCurve {};
 
     // reference panel
     ModulePanel refPanel { "Reference" };

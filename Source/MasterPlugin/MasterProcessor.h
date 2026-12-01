@@ -6,6 +6,7 @@
 #include "Analysis/FilterDesign.h"
 #include "Analysis/Loudness.h"
 #include "Dsp/Dynamics.h"
+#include <map>
 
 namespace am
 {
@@ -108,6 +109,7 @@ private:
     juce::AudioBuffer<float> dryBuffer;
     juce::SmoothedValue<float> inGain, driveGain, outGain, mixAmt, boostAmt, bypassAmt;
     std::vector<float> boostCurve;
+    std::map<juce::String, std::atomic<float>*> paramCache;
     LoudnessMeter outLoudness;
     std::atomic<bool> resetMeterRequested { false };
 

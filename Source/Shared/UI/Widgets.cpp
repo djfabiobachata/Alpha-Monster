@@ -11,7 +11,10 @@ juce::Rectangle<int> ModulePanel::getContentBounds() const
 
 void ModulePanel::paint (juce::Graphics& g)
 {
-    AlphaLookAndFeel::drawModulePanel (g, getLocalBounds().toFloat(), title, titleHeight);
+    cache.draw (g, getLocalBounds(), false, [this] (juce::Graphics& cg)
+    {
+        AlphaLookAndFeel::drawModulePanel (cg, getLocalBounds().toFloat(), title, titleHeight);
+    });
 }
 
 //==============================================================================
@@ -66,7 +69,7 @@ void SevenSegmentDisplay::setText (const juce::String& t)
     if (t != text) { text = t; repaint(); }
 }
 
-void SevenSegmentDisplay::drawDigit (juce::Graphics& g, juce::Rectangle<float> cell, uint8_t segs, bool dot)
+void SevenSegmentDisplay::drawDigit (juce::Graphics& g, juce::Rectangle<float> cell, uint8_t segs, bool dot, bool litOnly)
 {
     const float w = cell.getWidth() * 0.60f, h = cell.getHeight();
     const float t = juce::jmax (1.6f, w * 0.19f);   // segment thickness
@@ -119,6 +122,7 @@ void SevenSegmentDisplay::drawDigit (juce::Graphics& g, juce::Rectangle<float> c
     for (int i = 0; i < 7; ++i)
     {
         const bool lit = (segs >> i) & 1;
+        if (litOnly && ! lit) continue;
         if (lit)
         {
             g.setColour (onColour.withAlpha (0.25f));
@@ -139,6 +143,7 @@ void SevenSegmentDisplay::drawDigit (juce::Graphics& g, juce::Rectangle<float> c
         g.setColour (onColour.withAlpha (0.25f));
         g.fillEllipse (dx - dd * 0.25f, y + h - dd * 1.25f, dd * 1.5f, dd * 1.5f);
     }
+    if (litOnly && ! dot) return;
     g.setColour (dot ? onColour : onColour.interpolatedWith (theme::displayBg, 0.86f));
     g.fillEllipse (dx, y + h - dd, dd, dd);
 }
@@ -148,18 +153,10 @@ void SevenSegmentDisplay::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     if (caption.isNotEmpty())
     {
-        AlphaLookAndFeel::drawLegend (g, caption, r.removeFromBottom (15.0f), juce::Justification::centred, 13.0f);
+        r.removeFromBottom (15.0f);
         r.removeFromBottom (1.0f);
     }
-
-    // bezel
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
-    g.fillRoundedRectangle (r.translated (0.0f, 1.5f), 4.0f);
-    g.setColour (juce::Colour (0xff2a2c31));
-    g.fillRoundedRectangle (r, 4.0f);
-    auto glass = r.reduced (3.0f);
-    g.setColour (theme::displayBg);
-    g.fillRoundedRectangle (glass, 2.5f);
+    const auto glass = r.reduced (3.0f);
 
     // parse characters, attaching '.' to the previous cell
     struct Cell { uint8_t segs = 0; bool dot = false; bool colon = false; };
@@ -177,20 +174,40 @@ void SevenSegmentDisplay::paint (juce::Graphics& g)
     const float cellW = juce::jmin (inner.getWidth() / (float) n, inner.getHeight() * 0.72f);
     const float startX = inner.getRight() - cellW * (float) n;
     const int offset = n - (int) parsed.size();
+    auto cellRect = [&] (int i) { return juce::Rectangle<float> (startX + cellW * (float) i, inner.getY(), cellW, inner.getHeight()); };
 
+    if (n != cachedCells) { ghost.invalidate(); cachedCells = n; }
+
+    // static layer: caption, bezel, glass and every segment unlit (cached)
+    ghost.draw (g, getLocalBounds(), false, [&] (juce::Graphics& cg)
+    {
+        auto rr = getLocalBounds().toFloat();
+        if (caption.isNotEmpty())
+            AlphaLookAndFeel::drawLegend (cg, caption, rr.removeFromBottom (15.0f), juce::Justification::centred, 13.0f);
+        cg.setColour (juce::Colours::black.withAlpha (0.55f));
+        cg.fillRoundedRectangle (r.translated (0.0f, 1.5f), 4.0f);
+        cg.setColour (juce::Colour (0xff2a2c31));
+        cg.fillRoundedRectangle (r, 4.0f);
+        cg.setColour (theme::displayBg);
+        cg.fillRoundedRectangle (glass, 2.5f);
+        for (int i = 0; i < n; ++i)
+            drawDigit (cg, cellRect (i), 0, false);
+    });
+
+    // lit segments only
     for (int i = 0; i < n; ++i)
     {
-        const auto cell = juce::Rectangle<float> (startX + cellW * (float) i, inner.getY(), cellW, inner.getHeight());
         const int pi = i - offset;
-        if (pi >= 0 && parsed[(size_t) pi].colon)
+        if (pi < 0) continue;
+        const auto cell = cellRect (i);
+        if (parsed[(size_t) pi].colon)
         {
             const float d = juce::jmax (2.5f, cell.getWidth() * 0.13f);
             g.setColour (onColour);
             for (float fy : { 0.33f, 0.70f })
                 g.fillEllipse (cell.getCentreX() - d * 0.5f, cell.getY() + cell.getHeight() * fy - d * 0.5f, d, d);
         }
-        else if (pi >= 0) drawDigit (g, cell, parsed[(size_t) pi].segs, parsed[(size_t) pi].dot);
-        else         drawDigit (g, cell, 0, false);
+        else drawDigit (g, cell, parsed[(size_t) pi].segs, parsed[(size_t) pi].dot, true);
     }
 
     // glass reflection
@@ -336,11 +353,26 @@ void BarMeter::setLevel (float db)
     }
 }
 
+int BarMeter::segmentIndex (float db) const
+{
+    const int segs = juce::jmax (16, (int) ((float) getHeight() / 2.5f));   // finer than the LEDs: never misses a change
+    const float frac = inverted ? db / (hi - lo) : (db - lo) / (hi - lo);
+    return juce::jlimit (-1, segs, (int) std::floor (frac * (float) segs));
+}
+
 void BarMeter::timerCallback()
 {
     if (peakHold > 0) --peakHold;
     else peak = inverted ? juce::jmax (0.0f, peak - 0.5f) : juce::jmax (lo, peak - 0.8f);
-    repaint();
+
+    // repaint only when a LED actually changes
+    const int l = segmentIndex (level), p = segmentIndex (peak);
+    if (l != drawnLevel || p != drawnPeak)
+    {
+        drawnLevel = l;
+        drawnPeak = p;
+        repaint();
+    }
 }
 
 void BarMeter::paint (juce::Graphics& g)
@@ -437,40 +469,48 @@ void LedLamp::paint (juce::Graphics& g)
 void CrtScreen::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    if (caption.isNotEmpty())
-        AlphaLookAndFeel::drawLegend (g, caption, r.removeFromBottom (15.0f), juce::Justification::centred, 13.0f);
+    if (caption.isNotEmpty()) r.removeFromBottom (15.0f);
+    const auto glass = r.reduced (juce::jmin (10.0f, r.getWidth() * 0.05f));
 
-    // cream bezel
-    g.setColour (juce::Colours::black.withAlpha (0.5f));
-    g.fillRoundedRectangle (r.translated (0.0f, 2.0f), 10.0f);
-    juce::ColourGradient bezel (juce::Colour (0xfff2ead7), r.getX(), r.getY(), juce::Colour (0xffb8ad94), r.getX(), r.getBottom(), false);
-    g.setGradientFill (bezel);
-    g.fillRoundedRectangle (r, 10.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.3f));
-    g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
-
-    auto glass = r.reduced (juce::jmin (10.0f, r.getWidth() * 0.05f));
-    g.setColour (juce::Colour (0xff111515));
-    g.fillRoundedRectangle (glass.expanded (2.0f), 14.0f);
-    juce::ColourGradient tube (theme::crtBg.brighter (0.25f), glass.getCentreX(), glass.getCentreY(), theme::crtBg.darker (0.6f), glass.getX(), glass.getY(), true);
-    g.setGradientFill (tube);
-    g.fillRoundedRectangle (glass, 14.0f);
-
+    // static: caption, bezel and tube (cached)
+    under.draw (g, getLocalBounds(), false, [this] (juce::Graphics& cg)
     {
-        juce::Graphics::ScopedSaveState s (g);
-        juce::Path clip;
-        clip.addRoundedRectangle (glass, 14.0f);
-        g.reduceClipRegion (clip);
-        paintScreen (g, glass);
+        auto rr = getLocalBounds().toFloat();
+        if (caption.isNotEmpty())
+            AlphaLookAndFeel::drawLegend (cg, caption, rr.removeFromBottom (15.0f), juce::Justification::centred, 13.0f);
 
-        g.setColour (juce::Colours::black.withAlpha (0.16f));
+        cg.setColour (juce::Colours::black.withAlpha (0.5f));
+        cg.fillRoundedRectangle (rr.translated (0.0f, 2.0f), 10.0f);
+        juce::ColourGradient bezel (juce::Colour (0xfff2ead7), rr.getX(), rr.getY(), juce::Colour (0xffb8ad94), rr.getX(), rr.getBottom(), false);
+        cg.setGradientFill (bezel);
+        cg.fillRoundedRectangle (rr, 10.0f);
+        cg.setColour (juce::Colours::black.withAlpha (0.3f));
+        cg.drawRoundedRectangle (rr.reduced (0.5f), 10.0f, 1.0f);
+
+        auto gl = rr.reduced (juce::jmin (10.0f, rr.getWidth() * 0.05f));
+        cg.setColour (juce::Colour (0xff111515));
+        cg.fillRoundedRectangle (gl.expanded (2.0f), 14.0f);
+        juce::ColourGradient tube (theme::crtBg.brighter (0.25f), gl.getCentreX(), gl.getCentreY(), theme::crtBg.darker (0.6f), gl.getX(), gl.getY(), true);
+        cg.setGradientFill (tube);
+        cg.fillRoundedRectangle (gl, 14.0f);
+    });
+
+    juce::Graphics::ScopedSaveState s (g);
+    juce::Path clip;
+    clip.addRoundedRectangle (glass, 14.0f);
+    g.reduceClipRegion (clip);
+    paintScreen (g, glass);
+
+    // static: scanlines and glare on top of the phosphor (cached)
+    over.draw (g, glass.getSmallestIntegerContainer(), false, [glass] (juce::Graphics& cg)
+    {
+        cg.setColour (juce::Colours::black.withAlpha (0.16f));
         for (float y = glass.getY(); y < glass.getBottom(); y += 2.0f)
-            g.drawHorizontalLine ((int) y, glass.getX(), glass.getRight());
-
-        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.10f), glass.getX(), glass.getY(),
-                                                 juce::Colours::transparentWhite, glass.getX() + glass.getWidth() * 0.4f, glass.getY() + glass.getHeight() * 0.5f, false));
-        g.fillRect (glass);
-    }
+            cg.fillRect (glass.getX(), y, glass.getWidth(), 1.0f);
+        cg.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.10f), glass.getX(), glass.getY(),
+                                                  juce::Colours::transparentWhite, glass.getX() + glass.getWidth() * 0.4f, glass.getY() + glass.getHeight() * 0.5f, false));
+        cg.fillRect (glass);
+    });
 }
 
 //==============================================================================
@@ -480,63 +520,81 @@ float SpectrumScreen::xFor (float hz, juce::Rectangle<float> r) const
     return r.getX() + r.getWidth() * t;
 }
 
+juce::Path SpectrumScreen::pathFor (const Curve& c, juce::Rectangle<float> r) const
+{
+    juce::Path p;
+    for (size_t i = 0; i < c.freqs.size(); ++i)
+    {
+        const float x = xFor (c.freqs[i], r);
+        const float y = juce::jmap (juce::jlimit (lo - 6.0f, hi + 6.0f, c.db[i]), lo, hi, r.getBottom(), r.getY());
+        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+    }
+    return p;
+}
+
 void SpectrumScreen::paintScreen (juce::Graphics& g, juce::Rectangle<float> glass)
 {
     auto r = glass.reduced (10.0f, 8.0f);
-    g.setFont (fonts::mono (10.0f));
 
-    for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
+    // grid, static curves and legend: one cached layer
+    staticLayer.draw (g, glass.getSmallestIntegerContainer(), false, [&] (juce::Graphics& cg)
     {
-        const float x = xFor (f, r);
-        g.setColour (theme::crtGrid);
-        g.drawVerticalLine ((int) x, r.getY(), r.getBottom());
-        g.setColour (theme::crtTrace.withAlpha (0.45f));
-        g.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + "k" : juce::String ((int) f),
-                    juce::Rectangle<float> (x + 2.0f, r.getBottom() - 11.0f, 30.0f, 11.0f), juce::Justification::left, false);
-    }
-    const float step = (hi - lo) > 40.0f ? 12.0f : 6.0f;
-    for (float db = std::ceil (lo / step) * step; db <= hi; db += step)
-    {
-        const float y = juce::jmap (db, lo, hi, r.getBottom(), r.getY());
-        g.setColour (std::abs (db) < 0.01f && showZeroLine ? theme::crtTrace.withAlpha (0.4f) : theme::crtGrid);
-        g.drawHorizontalLine ((int) y, r.getX(), r.getRight());
-    }
-
-    for (auto& c : curves)
-    {
-        if (c.freqs.size() < 2 || c.freqs.size() != c.db.size()) continue;
-        juce::Path p;
-        for (size_t i = 0; i < c.freqs.size(); ++i)
+        cg.setFont (fonts::mono (10.0f));
+        for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
         {
-            const float x = xFor (c.freqs[i], r);
-            const float y = juce::jmap (juce::jlimit (lo - 6.0f, hi + 6.0f, c.db[i]), lo, hi, r.getBottom(), r.getY());
-            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+            const float x = xFor (f, r);
+            cg.setColour (theme::crtGrid);
+            cg.drawVerticalLine ((int) x, r.getY(), r.getBottom());
+            cg.setColour (theme::crtTrace.withAlpha (0.45f));
+            cg.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + "k" : juce::String ((int) f),
+                         juce::Rectangle<float> (x + 2.0f, r.getBottom() - 11.0f, 30.0f, 11.0f), juce::Justification::left, false);
         }
-        if (c.filled)
+        const float step = (hi - lo) > 40.0f ? 12.0f : 6.0f;
+        for (float db = std::ceil (lo / step) * step; db <= hi; db += step)
         {
-            juce::Path f (p);
-            f.lineTo (xFor (c.freqs.back(), r), r.getBottom());
-            f.lineTo (xFor (c.freqs.front(), r), r.getBottom());
-            f.closeSubPath();
-            g.setColour (c.colour.withAlpha (0.14f));
-            g.fillPath (f);
+            const float y = juce::jmap (db, lo, hi, r.getBottom(), r.getY());
+            cg.setColour (std::abs (db) < 0.01f && showZeroLine ? theme::crtTrace.withAlpha (0.4f) : theme::crtGrid);
+            cg.drawHorizontalLine ((int) y, r.getX(), r.getRight());
         }
-        g.setColour (c.colour.withAlpha (0.25f));
-        g.strokePath (p, juce::PathStrokeType (c.thickness * 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (c.colour);
-        g.strokePath (p, juce::PathStrokeType (c.thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
 
-    // legend
-    float ly = r.getY() + 2.0f;
-    g.setFont (fonts::mono (11.0f));
-    for (auto& c : curves)
+        for (auto& c : curves)
+        {
+            if (c.freqs.size() < 2 || c.freqs.size() != c.db.size()) continue;
+            auto p = pathFor (c, r);
+            if (c.filled)
+            {
+                juce::Path f (p);
+                f.lineTo (xFor (c.freqs.back(), r), r.getBottom());
+                f.lineTo (xFor (c.freqs.front(), r), r.getBottom());
+                f.closeSubPath();
+                cg.setColour (c.colour.withAlpha (0.14f));
+                cg.fillPath (f);
+            }
+            cg.setColour (c.colour.withAlpha (0.25f));
+            cg.strokePath (p, juce::PathStrokeType (c.thickness * 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            cg.setColour (c.colour);
+            cg.strokePath (p, juce::PathStrokeType (c.thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        float ly = r.getY() + 2.0f;
+        cg.setFont (fonts::mono (11.0f));
+        auto legend = [&] (const Curve& c)
+        {
+            if (c.name.isEmpty()) return;
+            cg.setColour (c.colour);
+            cg.fillRect (r.getRight() - 112.0f, ly + 4.0f, 10.0f, 3.0f);
+            cg.drawText (c.name, juce::Rectangle<float> (r.getRight() - 98.0f, ly, 98.0f, 12.0f), juce::Justification::left, false);
+            ly += 13.0f;
+        };
+        for (auto& c : curves) legend (c);
+        if (liveLegend.name.isNotEmpty()) legend (liveLegend);
+    });
+
+    // live curve: a single thin stroke per frame
+    if (hasLive && live.freqs.size() >= 2 && live.freqs.size() == live.db.size())
     {
-        if (c.name.isEmpty()) continue;
-        g.setColour (c.colour);
-        g.fillRect (r.getRight() - 112.0f, ly + 4.0f, 10.0f, 3.0f);
-        g.drawText (c.name, juce::Rectangle<float> (r.getRight() - 98.0f, ly, 98.0f, 12.0f), juce::Justification::left, false);
-        ly += 13.0f;
+        g.setColour (live.colour);
+        g.strokePath (pathFor (live, r), juce::PathStrokeType (live.thickness));
     }
 }
 
@@ -571,9 +629,15 @@ void VectorScope::timerCallback()
         const float l = bufL[(size_t) idx], r = bufR[(size_t) idx];
         points.push_back ({ (r - l) * 0.7071f, (l + r) * 0.7071f });   // side on X, mid on Y
     };
-    for (int i = 0; i < n1; ++i) add (s1 + i);
-    for (int i = 0; i < n2; ++i) add (s2 + i);
+    // at most ~1500 dots per frame
+    const int total = n1 + n2;
+    const int step = juce::jmax (1, total / 1500);
+    for (int i = 0; i < n1; i += step) add (s1 + i);
+    for (int i = (n1 % step == 0 ? 0 : step - n1 % step); i < n2; i += step) add (s2 + i);
     fifo.finishedRead (n1 + n2);
+
+    if (points.empty() && lastWasEmpty) return;   // nothing new to show
+    lastWasEmpty = points.empty();
     repaint();
 }
 

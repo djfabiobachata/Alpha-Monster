@@ -85,6 +85,11 @@ void MasterProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     fs = sampleRate;
     blockSize = juce::jmax (1, samplesPerBlock);
 
+    // fill the parameter cache here (message thread) so the audio thread never allocates
+    for (auto* prm : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            paramCache[r->getParameterID()] = params.getRawParameterValue (r->getParameterID());
+
     eq.prepare (fs, 2);
     comp.prepare (fs);
     width.prepare (fs, blockSize);
@@ -139,7 +144,14 @@ void MasterProcessor::processSlice (juce::AudioBuffer<float>& buffer)
     const int nCh = buffer.getNumChannels();
     if (n == 0 || nCh == 0) return;
 
-    auto p = [this] (const juce::String& id) { return params.getRawParameterValue (id)->load(); };
+    auto p = [this] (const juce::String& id)
+    {
+        // parameter pointers are looked up once, not on every block
+        auto it = paramCache.find (id);
+        if (it == paramCache.end())
+            it = paramCache.emplace (id, params.getRawParameterValue (id)).first;
+        return it->second->load();
+    };
 
     inGain.setTargetValue (juce::Decibels::decibelsToGain (p (ids::input)));
     driveGain.setTargetValue (juce::Decibels::decibelsToGain (p (ids::drive)));
@@ -228,16 +240,25 @@ void MasterProcessor::processSlice (juce::AudioBuffer<float>& buffer)
     // BOOST: up to +6 dB of level plus soft (tanh) saturation, to taste
     if (boostAmt.isSmoothing() || boostAmt.getTargetValue() > 0.0005f)
     {
-        for (int i = 0; i < n; ++i) boostCurve[(size_t) i] = boostAmt.getNextValue();
+        // the amount is ramped linearly across the block: gain and drive are
+        // interpolated instead of calling pow()/tanh() libraries per sample
+        const float s0 = boostAmt.getCurrentValue();
+        boostAmt.skip (n);
+        const float s1 = boostAmt.getCurrentValue();
+        const float g0 = juce::Decibels::decibelsToGain (6.0f * s0), g1 = juce::Decibels::decibelsToGain (6.0f * s1);
+        const float inv = 1.0f / (float) n;
         for (int ch = 0; ch < work.getNumChannels(); ++ch)
         {
             float* d = work.getWritePointer (ch);
             for (int i = 0; i < n; ++i)
             {
-                const float s = boostCurve[(size_t) i];
+                const float t = (float) i * inv;
+                const float s = s0 + (s1 - s0) * t;
                 const float k = 1.0f + 4.0f * s;
-                const float x = d[i] * juce::Decibels::decibelsToGain (6.0f * s);
-                d[i] = x + s * (std::tanh (k * x) / k - x);
+                const float x = d[i] * (g0 + (g1 - g0) * t);
+                const float kx = juce::jlimit (-4.5f, 4.5f, k * x);
+                const float sat = juce::dsp::FastMathApproximations::tanh (kx) / k;
+                d[i] = x + s * (sat - x);
             }
         }
     }

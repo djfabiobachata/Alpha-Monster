@@ -147,7 +147,7 @@ void MultibandWidth::process (juce::AudioBuffer<float>& buffer) noexcept
 void TruePeakLimiter::prepare (double sampleRate, int blockSize)
 {
     fs = sampleRate;
-    oversampling = std::make_unique<juce::dsp::Oversampling<float>> (2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+    oversampling = std::make_unique<juce::dsp::Oversampling<float>> (2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, false, true);
     oversampling->initProcessing ((size_t) blockSize);
     osFs = fs * 2.0;
 

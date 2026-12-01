@@ -108,6 +108,7 @@ private:
     juce::String formatTime (double sec) const;
 
     PlaybackEngine& engine;
+    LayerCache backgroundCache;
     juce::TextButton rewindButton { "|<" }, playButton { "PLAY" }, unmuteButton { "RESET MUTES" };
     std::array<juce::TextButton, 3> sectionButtons;
     juce::ToggleButton levelMatchToggle;

@@ -235,18 +235,22 @@ MixMainComponent::~MixMainComponent()
 //==============================================================================
 void MixMainComponent::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
-    AlphaLookAndFeel::drawBodyBackground (g, r);
-    auto header = r.removeFromTop (78.0f);
-    g.setColour (theme::headerBg);
-    g.fillRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.5f));
-    g.drawRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f, 1.5f);
-    AlphaLookAndFeel::drawLogo (g, juce::Rectangle<float> (18.0f, 14.0f, 380.0f, 50.0f), "Mix  -  reference mixing");
+    // all of this is static artwork: render once, then just blit it
+    backgroundCache.draw (g, getLocalBounds(), true, [this] (juce::Graphics& g)
+    {
+        auto r = getLocalBounds().toFloat();
+        AlphaLookAndFeel::drawBodyBackground (g, r);
+        auto header = r.removeFromTop (78.0f);
+        g.setColour (theme::headerBg);
+        g.fillRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.drawRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f, 1.5f);
+        AlphaLookAndFeel::drawLogo (g, juce::Rectangle<float> (18.0f, 14.0f, 380.0f, 50.0f), "Mix  -  reference mixing");
 
-    for (auto pt : { juce::Point<float> (8, 8), juce::Point<float> ((float) getWidth() - 8, 8),
-                     juce::Point<float> (8, (float) getHeight() - 8), juce::Point<float> ((float) getWidth() - 8, (float) getHeight() - 8) })
-        AlphaLookAndFeel::drawScrew (g, pt, 4.5f);
+        for (auto pt : { juce::Point<float> (8, 8), juce::Point<float> ((float) getWidth() - 8, 8),
+                         juce::Point<float> (8, (float) getHeight() - 8), juce::Point<float> ((float) getWidth() - 8, (float) getHeight() - 8) })
+            AlphaLookAndFeel::drawScrew (g, pt, 4.5f);
+    });
 }
 
 void MixMainComponent::paintOverChildren (juce::Graphics& g)

@@ -1,6 +1,12 @@
-## Alpha Monster 1.1.0
+## Alpha Monster 1.1.1
 
 **English** · [Italiano](#italiano)
+
+### New in 1.1.1 - much lighter on the CPU
+
+- The Alpha Monster Master window used almost a full CPU core to redraw itself (about 30 ms per frame), which could make the whole system stutter. Static artwork is now rendered once and reused, meters repaint only when they change and the live spectrum runs at 15 fps: the interface now needs about 3% of a core (about 30 times less).
+- Audio processing is slightly lighter too (about 1.4% of a core per instance at 48 kHz / 128 samples).
+- The Alpha Monster Mix and its Player benefit from the same optimisations.
 
 ### New in 1.1.0 - Alpha Monster Master
 
@@ -13,8 +19,8 @@
 
 | System | File |
 |---|---|
-| macOS 10.15+ (Apple Silicon + Intel) | `AlphaMonster-1.1.0-macOS.pkg` (installer) or `.zip` |
-| Windows 10/11 64-bit | `AlphaMonster-1.1.0-Windows-Setup.exe` (installer) or `.zip` |
+| macOS 10.15+ (Apple Silicon + Intel) | `AlphaMonster-1.1.1-macOS.pkg` (installer) or `.zip` |
+| Windows 10/11 64-bit | `AlphaMonster-1.1.1-Windows-Setup.exe` (installer) or `.zip` |
 
 Instructions: [docs/INSTALL.md](https://github.com/djfabiobachata/Alpha-Monster/blob/main/docs/INSTALL.md). The packages are not signed with Apple/Microsoft certificates: on first launch use **right-click → Open** on macOS and **Run anyway** on Windows.
 
@@ -30,13 +36,15 @@ Instructions: [docs/INSTALL.md](https://github.com/djfabiobachata/Alpha-Monster/
 
 ### Italiano
 
+**Novità 1.1.1 - molto più leggero:** la finestra di Alpha Monster Master usava quasi un core intero per ridisegnarsi (circa 30 ms a fotogramma) e poteva far scattare tutto il sistema. Ora la grafica fissa viene disegnata una volta sola, gli indicatori si ridisegnano solo quando cambiano e lo spettro dal vivo va a 15 fps: l'interfaccia richiede circa il 3% di un core (circa 30 volte meno). Anche l'audio è un po' più leggero (circa 1,4% di un core per istanza a 48 kHz / 128 campioni).
+
 **Novità 1.1.0 - Alpha Monster Master:** forma d'onda del reference sotto il VU meter (clic per ascoltare da un punto preciso), manopola **BOOST** (volume fino a +6 dB e saturazione morbida), **BYPASS** compensato in latenza, nuova grafica grigio / arancio / ciano.
 
 
 | Sistema | File |
 |---|---|
-| macOS 10.15+ (Apple Silicon + Intel) | `AlphaMonster-1.1.0-macOS.pkg` (installer) oppure `.zip` |
-| Windows 10/11 64 bit | `AlphaMonster-1.1.0-Windows-Setup.exe` (installer) oppure `.zip` |
+| macOS 10.15+ (Apple Silicon + Intel) | `AlphaMonster-1.1.1-macOS.pkg` (installer) oppure `.zip` |
+| Windows 10/11 64 bit | `AlphaMonster-1.1.1-Windows-Setup.exe` (installer) oppure `.zip` |
 
 Le istruzioni sono in [docs/INSTALLAZIONE.md](https://github.com/djfabiobachata/Alpha-Monster/blob/main/docs/INSTALLAZIONE.md). I pacchetti non sono firmati con certificati Apple/Microsoft: al primo avvio serve **clic destro → Apri** su macOS ed **Esegui comunque** su Windows.
 

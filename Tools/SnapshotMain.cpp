@@ -5,6 +5,7 @@
 // usage: am_snapshot <outDir> <reference.wav> <mytrack.wav>
 
 #include <juce_gui_extra/juce_gui_extra.h>
+#include <typeinfo>
 #include "MasterProcessor.h"
 #include "MasterEditor.h"
 #include "Analysis/AudioFileUtils.h"
@@ -30,6 +31,107 @@ static void save (juce::Component& c, const juce::File& f, float scale = 1.0f)
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI init;
+
+    // ------------------------------------------------------------ benchmark mode
+    if (argc >= 4 && juce::String (argv[1]) == "--bench")
+    {
+        const auto cwd0 = juce::File::getCurrentWorkingDirectory();
+        am::MasterProcessor proc;
+        const double fs = 48000.0;
+        const int bs = 128;
+        proc.setPlayConfigDetails (2, 2, fs, bs);
+        proc.prepareToPlay (fs, bs);
+        proc.loadReferenceFile (cwd0.getChildFile (argv[2]));
+        while (proc.isBusy()) pump (50);
+        pump (100);
+        proc.analyseOwnTrackFile (cwd0.getChildFile (argv[3]));
+        while (proc.isBusy()) pump (50);
+        pump (100);
+        proc.params.getParameter ("boost")->setValueNotifyingHost (0.3f);
+        proc.params.getParameter ("bassMono")->setValueNotifyingHost (1.0f);
+
+        auto own = am::loadAudioFile (cwd0.getChildFile (argv[3]), fs);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> block (2, bs);
+        const int total = own.buffer.getNumSamples();
+        auto feed = [&] (int& pos)
+        {
+            block.copyFrom (0, 0, own.buffer, 0, pos, bs);
+            block.copyFrom (1, 0, own.buffer, 1, pos, bs);
+            proc.processBlock (block, midi);
+            pos += bs; if (pos + bs > total) pos = 0;
+        };
+
+        // audio: 60 s of audio, small blocks
+        int pos = 0;
+        const int blocks = (int) (60.0 * fs / bs);
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int k = 0; k < blocks; ++k) feed (pos);
+        const double audioMs = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::cout << "AUDIO: 60 s processed in " << audioMs << " ms  -> " << (audioMs / 600.0)
+                  << " % of one core (realtime), " << (audioMs * 1000.0 / blocks) << " us per " << bs << "-sample block" << std::endl;
+
+        // UI: 300 frames at the editor's real size, with live data flowing
+        am::AlphaLookAndFeel lnf;
+        am::MasterSurface surface (proc);
+        surface.setLookAndFeel (&lnf);
+        surface.refreshAll();
+        const int frames = 300;
+        const int perFrame = (int) (fs / 30.0 / bs);
+        double paintMs = 0.0, tickMs = 0.0;
+        for (int f = 0; f < frames; ++f)
+        {
+            for (int k = 0; k < perFrame; ++k) feed (pos);
+            auto a = juce::Time::getMillisecondCounterHiRes();
+            surface.tickForBenchmark();
+            auto b = juce::Time::getMillisecondCounterHiRes();
+            auto img = surface.createComponentSnapshot (surface.getLocalBounds(), true, 1.0f);
+            auto c = juce::Time::getMillisecondCounterHiRes();
+            tickMs += b - a; paintMs += c - b;
+        }
+        {
+            // cost per child (top 12)
+            std::vector<std::pair<double, juce::String>> costs;
+            for (auto* c : surface.getChildren())
+            {
+                auto a = juce::Time::getMillisecondCounterHiRes();
+                for (int k = 0; k < 20; ++k) { auto im = c->createComponentSnapshot (c->getLocalBounds(), true, 1.0f); }
+                costs.push_back ({ (juce::Time::getMillisecondCounterHiRes() - a) / 20.0,
+                                   juce::String (typeid (*c).name()) + " " + c->getBounds().toString() });
+            }
+            auto a = juce::Time::getMillisecondCounterHiRes();
+            for (int k = 0; k < 20; ++k) { juce::Image im (juce::Image::ARGB, surface.getWidth(), surface.getHeight(), true); juce::Graphics g (im); surface.paint (g); }
+            costs.push_back ({ (juce::Time::getMillisecondCounterHiRes() - a) / 20.0, "MasterSurface::paint (background)" });
+            std::sort (costs.begin(), costs.end(), [] (auto& x, auto& y) { return x.first > y.first; });
+            for (size_t i = 0; i < juce::jmin<size_t> (12, costs.size()); ++i)
+                std::cout << "   " << juce::String (costs[i].first, 2) << " ms  " << costs[i].second << std::endl;
+        }
+        {
+            // realistic frame: only what moves while the song plays (each at its own rate)
+            double ms = 0.0;
+            const int nf = 120;
+            for (int f = 0; f < nf; ++f)
+            {
+                for (int k = 0; k < perFrame; ++k) feed (pos);
+                surface.tickForBenchmark();
+                auto a = juce::Time::getMillisecondCounterHiRes();
+                int idx = 0;
+                for (auto* c : surface.animatedComponents())
+                {
+                    ++idx;
+                    if (idx == 1 && f % 2 != 0) continue;           // spectrum at 15 fps
+                    if ((idx == 8 || idx == 9) && f % 3 != 0) continue; // numbers at 10 fps
+                    auto img = c->createComponentSnapshot (c->getLocalBounds(), true, 1.0f);
+                }
+                ms += juce::Time::getMillisecondCounterHiRes() - a;
+            }
+            std::cout << "UI realistic: " << ms / nf << " ms/frame -> at 30 fps " << ms / nf * 3.0 << " % of one core" << std::endl;
+        }
+        std::cout << "UI: timer work " << tickMs / frames << " ms/frame, full repaint " << paintMs / frames
+                  << " ms/frame  -> at 30 fps: " << (tickMs + paintMs) / frames * 30.0 / 10.0 << " % of one core" << std::endl;
+        surface.setLookAndFeel (nullptr);
+        return 0;
+    }
     if (argc < 4)
     {
         std::cout << "usage: am_snapshot <outDir> <reference> <mytrack>" << std::endl;

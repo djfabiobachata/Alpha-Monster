@@ -116,6 +116,7 @@ private:
     friend class TrackRow;
 
     // ---------------------------------------------------------------- state
+    LayerCache backgroundCache;
     LoadedAudio refAudio;                 // 44.1 kHz stereo
     ReferenceMixProfile refProfile;
     std::vector<StemSeparator::Stem> refStems;

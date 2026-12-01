@@ -208,7 +208,7 @@ void GraphicEq::updateCoefficients()
     for (int b = 0; b < kNumBands; ++b)
     {
         const float g = fittedGains[(size_t) b].load() * amt;
-        active[(size_t) b] = std::abs (g) > 0.01f && f[(size_t) b] < fs * 0.45;
+        active[(size_t) b] = std::abs (g) > 0.05f && f[(size_t) b] < fs * 0.45;   // < 0.05 dB is inaudible
         if (active[(size_t) b])
             coeffs[(size_t) b] = peaking (fs, f[(size_t) b], kQ, g);
     }

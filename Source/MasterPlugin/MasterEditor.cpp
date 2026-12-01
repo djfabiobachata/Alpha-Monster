@@ -36,6 +36,20 @@ public:
 
     void refreshPeaks() { peaks = proc.getReferencePeaks(); image = {}; repaint(); }
 
+    /** Repaints only when the playhead moved by a pixel or the state changed. */
+    void tick()
+    {
+        const double len = proc.getRefLengthSec();
+        const int px = len > 0.0 ? (int) (proc.getRefPositionSec() / len * getWidth()) : -1;
+        const bool listening = proc.isListeningToReference();
+        const int sec = (int) proc.getRefPositionSec();
+        if (px != lastPx || listening != lastListening || sec != lastSec)
+        {
+            lastPx = px; lastListening = listening; lastSec = sec;
+            repaint();
+        }
+    }
+
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
@@ -108,6 +122,8 @@ private:
     MasterProcessor& proc;
     std::vector<float> peaks;
     juce::Image image;
+    int lastPx = -2, lastSec = -1;
+    bool lastListening = false;
 };
 
 //==============================================================================
@@ -280,28 +296,32 @@ void MasterSurface::status (const juce::String& line)
 //==============================================================================
 void MasterSurface::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
-    AlphaLookAndFeel::drawBodyBackground (g, r);
+    // all of this is static artwork: render once, then just blit it
+    backgroundCache.draw (g, getLocalBounds(), true, [this] (juce::Graphics& g)
+    {
+        auto r = getLocalBounds().toFloat();
+        AlphaLookAndFeel::drawBodyBackground (g, r);
 
-    // header strip
-    auto header = r.removeFromTop (78.0f);
-    g.setColour (theme::headerBg);
-    g.fillRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.5f));
-    g.drawRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f, 1.5f);
-    AlphaLookAndFeel::drawLogo (g, juce::Rectangle<float> (18.0f, 14.0f, 380.0f, 50.0f), "Master  -  reference mastering");
+        // header strip
+        auto header = r.removeFromTop (78.0f);
+        g.setColour (theme::headerBg);
+        g.fillRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.drawRoundedRectangle (header.reduced (6.0f, 6.0f), 8.0f, 1.5f);
+        AlphaLookAndFeel::drawLogo (g, juce::Rectangle<float> (18.0f, 14.0f, 380.0f, 50.0f), "Master  -  reference mastering");
 
-    // knob legends in header
-    AlphaLookAndFeel::drawLegend (g, "BOOST", juce::Rectangle<float> (944, 8, 56, 14), juce::Justification::centred, 13.0f, theme::orange);
-    AlphaLookAndFeel::drawLegend (g, "IN", juce::Rectangle<float> (1002, 8, 56, 14), juce::Justification::centred, 13.0f);
-    AlphaLookAndFeel::drawLegend (g, "OUT", juce::Rectangle<float> (1060, 8, 56, 14), juce::Justification::centred, 13.0f);
-    AlphaLookAndFeel::drawLegend (g, "MIX", juce::Rectangle<float> (1118, 8, 56, 14), juce::Justification::centred, 13.0f);
+        // knob legends in header
+        AlphaLookAndFeel::drawLegend (g, "BOOST", juce::Rectangle<float> (944, 8, 56, 14), juce::Justification::centred, 13.0f, theme::orange);
+        AlphaLookAndFeel::drawLegend (g, "IN", juce::Rectangle<float> (1002, 8, 56, 14), juce::Justification::centred, 13.0f);
+        AlphaLookAndFeel::drawLegend (g, "OUT", juce::Rectangle<float> (1060, 8, 56, 14), juce::Justification::centred, 13.0f);
+        AlphaLookAndFeel::drawLegend (g, "MIX", juce::Rectangle<float> (1118, 8, 56, 14), juce::Justification::centred, 13.0f);
 
-    // screws
-    for (auto pt : { juce::Point<float> (8, 8), juce::Point<float> ((float) baseWidth - 8, 8),
-                     juce::Point<float> (8, (float) baseHeight - 8), juce::Point<float> ((float) baseWidth - 8, (float) baseHeight - 8) })
-        AlphaLookAndFeel::drawScrew (g, pt, 4.5f);
+        // screws
+        for (auto pt : { juce::Point<float> (8, 8), juce::Point<float> ((float) baseWidth - 8, 8),
+                         juce::Point<float> (8, (float) baseHeight - 8), juce::Point<float> ((float) baseWidth - 8, (float) baseHeight - 8) })
+            AlphaLookAndFeel::drawScrew (g, pt, 4.5f);
 
+    });
 }
 
 void MasterSurface::paintOverChildren (juce::Graphics& g)
@@ -517,45 +537,65 @@ void MasterSurface::updateProfiles()
         widthInfo.setLines ({ "Immagine stereo", "per 3 bande:", "200 Hz / 4 kHz" });
     }
 
+    forceStaticSpectrum = true;
     updateSpectrum();
     refStrip->refreshPeaks();
 }
 
 void MasterSurface::updateSpectrum()
 {
-    std::vector<SpectrumScreen::Curve> curves;
     const auto& centres = bandCentres();
     std::vector<float> freqs (centres.begin(), centres.end());
-
     const auto& ref = proc.getReference();
     const auto& own = proc.getLearned();
 
-    if (ref.valid)
+    // static layer (reference, your song, EQ): rebuilt only when something changed
+    bool staticChanged = forceStaticSpectrum;
+    forceStaticSpectrum = false;
+    if (ref.valid && own.valid)
     {
-        auto d = displayNormalise (ref.bandDb);
-        curves.push_back ({ freqs, std::vector<float> (d.begin(), d.end()), theme::cream, 2.0f, true, "REFERENCE" });
+        const float amount = proc.params.getRawParameterValue ("eqAmount")->load();
+        const auto curve = proc.getEqCurve();
+        if (amount != eqRespAmount || curve != eqRespCurve || eqRespF.empty())
+        {
+            eqRespAmount = amount;
+            eqRespCurve = curve;
+            eqRespF.clear();
+            eqRespDb.clear();
+            for (float hz = 20.0f; hz <= 20000.0f; hz *= 1.06f)
+            {
+                eqRespF.push_back (hz);
+                eqRespDb.push_back (proc.getEqResponseDb (hz));
+            }
+            staticChanged = true;
+        }
     }
-    if (own.valid)
+
+    if (staticChanged)
     {
-        auto d = displayNormalise (own.bandDb);
-        curves.push_back ({ freqs, std::vector<float> (d.begin(), d.end()), theme::ledRed, 1.6f, false, "TUO BRANO" });
+        std::vector<SpectrumScreen::Curve> curves;
+        if (ref.valid)
+        {
+            auto d = displayNormalise (ref.bandDb);
+            curves.push_back ({ freqs, std::vector<float> (d.begin(), d.end()), theme::cream, 2.0f, true, "REFERENCE" });
+        }
+        if (own.valid)
+        {
+            auto d = displayNormalise (own.bandDb);
+            curves.push_back ({ freqs, std::vector<float> (d.begin(), d.end()), theme::ledRed, 1.6f, false, "TUO BRANO" });
+        }
+        if (ref.valid && own.valid)
+            curves.push_back ({ eqRespF, eqRespDb, theme::orange, 2.2f, false, "EQ" });
+        spectrum.liveLegend = { {}, {}, theme::crtTrace, 1.4f, false, "USCITA" };
+        spectrum.setCurves (std::move (curves));
     }
+
+    // live output curve
     if (liveBands[17] > -99.0f)
     {
         auto d = displayNormalise (liveBands);
-        curves.push_back ({ freqs, std::vector<float> (d.begin(), d.end()), theme::crtTrace, 1.4f, false, "USCITA" });
+        spectrum.setLiveCurve ({ freqs, std::vector<float> (d.begin(), d.end()), theme::crtTrace, 1.4f, false, "USCITA" });
     }
-    if (ref.valid && own.valid)
-    {
-        std::vector<float> f, db;
-        for (float hz = 20.0f; hz <= 20000.0f; hz *= 1.06f)
-        {
-            f.push_back (hz);
-            db.push_back (proc.getEqResponseDb (hz));
-        }
-        curves.push_back ({ f, db, theme::orange, 2.2f, false, "EQ" });
-    }
-    spectrum.setCurves (std::move (curves));
 }
 
 void MasterSurface::refreshAll()
@@ -570,9 +610,11 @@ void MasterSurface::timerCallback()
     const auto& m = proc.meters;
     const auto& ref = proc.getReference();
     const float st = m.outShortTerm.load();
-    outShort.setText (fmt (st));
-    const float integ = proc.getOutputIntegratedLufs();
-    outInt.setText (fmt (integ));
+    if (frameCounter % 3 == 0)   // numbers at 10 Hz: readable and cheaper
+    {
+        outShort.setText (fmt (st));
+        outInt.setText (fmt (proc.getOutputIntegratedLufs()));
+    }
     needle.setValue (ref.valid && st > -69.0f ? st - ref.integratedLufs : -12.0f);
     compGr.setLevel (m.compGr.load());
     limGr.setLevel (m.limGr.load());
@@ -612,19 +654,22 @@ void MasterSurface::timerCallback()
         refStrip->refreshPeaks();
         refStripPeaksMissing = proc.getReferencePeaks().empty();
     }
-    refStrip->repaint();
+    refStrip->tick();
 
     // scope & live spectrum
     const int got = proc.readScopeSamples (fifoL.data(), fifoR.data(), (int) fifoL.size());
+    const bool spectrumFrame = (++frameCounter % 2) == 0;   // live spectrum at 15 fps is plenty
+    if (got > 0)
+        scope.pushSamples (fifoL.data(), fifoR.data(), got);
     if (got > 0)
     {
-        scope.pushSamples (fifoL.data(), fifoR.data(), got);
         for (int i = 0; i < got; ++i)
         {
             ring[(size_t) ringPos] = 0.5f * (fifoL[(size_t) i] + fifoR[(size_t) i]);
             ringPos = (ringPos + 1) % (int) ring.size();
         }
 
+        if (! spectrumFrame) return;
         std::fill (fftData.begin(), fftData.end(), 0.0f);
         const int N = (int) ring.size();
         for (int i = 0; i < N; ++i)
