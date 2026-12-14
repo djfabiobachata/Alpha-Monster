@@ -1,4 +1,6 @@
 #pragma once
+#include <cmath>
+#include <limits>
 
 #include <juce_dsp/juce_dsp.h>
 #include <array>
@@ -14,6 +16,13 @@ class GlueCompressor
 public:
     void prepare (double sampleRate);
     void reset();
+    /** False when a NaN / Inf got into the detector: decibelsToGain() turns it into a gain of 0,
+        so the output looks valid but stays silent. The caller resets the compressor. */
+    bool isHealthy() const noexcept { return std::isfinite (rmsState) && std::isfinite (gainState); }
+   #if AM_MASTER_TEST_BUILD
+    /** Tests only: a NaN in the detector state, as a numerical accident would leave. */
+    void debugPoison() noexcept { rmsState = gainState = std::numeric_limits<float>::quiet_NaN(); }
+   #endif
     void setParameters (float thresholdDb, float ratio, float attackMs, float releaseMs, float kneeDb = 6.0f);
     void process (juce::AudioBuffer<float>& buffer) noexcept;
     float getGainReductionDb() const noexcept { return grDb.load(); }
@@ -50,6 +59,7 @@ class TruePeakLimiter
 public:
     void prepare (double sampleRate, int blockSize);
     void reset();
+    bool isHealthy() const noexcept { return std::isfinite (smoothGain); }
     void setCeilingDb (float c) noexcept { ceiling = juce::Decibels::decibelsToGain (c); }
     void setReleaseMs (float ms) noexcept { releaseMs = ms; updateCoefs(); }
     void process (juce::AudioBuffer<float>& buffer) noexcept;

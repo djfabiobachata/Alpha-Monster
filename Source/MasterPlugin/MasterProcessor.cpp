@@ -1,4 +1,5 @@
 #include "MasterProcessor.h"
+#include "Dsp/AlphaSafety.h"
 #include "MasterEditor.h"
 #include "Analysis/AudioFileUtils.h"
 #include "UI/AlphaLookAndFeel.h"
@@ -143,6 +144,9 @@ void MasterProcessor::processSlice (juce::AudioBuffer<float>& buffer)
     const int n = buffer.getNumSamples();
     const int nCh = buffer.getNumChannels();
     if (n == 0 || nCh == 0) return;
+
+    // hosts and other plug-ins can send NaN / Inf / absurd values: never let them in
+    alpha_safety::sanitizeInput (buffer.getArrayOfWritePointers(), nCh, n);
 
     auto p = [this] (const juce::String& id)
     {
@@ -330,6 +334,15 @@ void MasterProcessor::processSlice (juce::AudioBuffer<float>& buffer)
             }
             refPlayPos.store (pos);
         }
+    }
+
+    // self-healing: a non-finite value inside the EQ / compressor / width / limiter states
+    // would feed itself forever and the plug-in would stay silent until re-inserted
+    if (! alpha_safety::isClean (buffer.getArrayOfReadPointers(), nCh, n)
+        || ! comp.isHealthy() || ! limiter.isHealthy())
+    {
+        buffer.clear();
+        resetDspState();
     }
 
     // meters
@@ -731,4 +744,15 @@ juce::AudioProcessorEditor* MasterProcessor::createEditor()
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new am::MasterProcessor();
+}
+
+void am::MasterProcessor::resetDspState() noexcept
+{
+    eq.reset();
+    comp.reset();
+    width.reset();
+    limiter.reset();
+    dryDelay.reset();
+    outLoudness.reset();
+    meters.correlation.store (1.0f);
 }

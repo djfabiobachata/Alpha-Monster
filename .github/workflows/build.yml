@@ -79,7 +79,10 @@ jobs:
         run: |
           cmake --build build --parallel 4 --target \
             AlphaMonsterMaster_VST3 AlphaMonsterMaster_AU AlphaMonsterMaster_Standalone \
-            AlphaMonsterMix am_analyze am_separate am_snapshot
+            AlphaMonsterMix am_analyze am_separate am_snapshot am_master_tests
+
+      - name: Test - Master recovers from NaN / Inf
+        run: build/Tools/am_master_tests_artefacts/Release/am_master_tests
 
       - name: Test - analysis engine and AI separation
         run: |

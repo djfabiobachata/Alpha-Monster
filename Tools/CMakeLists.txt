@@ -29,4 +29,13 @@ if(AM_BUILD_MASTER)
     am_use_shared(am_snapshot TRUE)
     target_compile_definitions(am_snapshot PRIVATE JucePlugin_Name="Alpha Monster Master")
     target_link_libraries(am_snapshot PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_gui_extra)
+
+    # am_master_tests: the plug-in must recover from NaN / Inf instead of staying silent
+    juce_add_console_app(am_master_tests PRODUCT_NAME "am_master_tests")
+    target_sources(am_master_tests PRIVATE MasterSafetyTest.cpp
+        ${_master}/MasterProcessor.cpp ${_master}/MasterEditor.cpp)
+    target_include_directories(am_master_tests PRIVATE ${_master} ${CMAKE_CURRENT_SOURCE_DIR})
+    am_use_shared(am_master_tests TRUE)
+    target_compile_definitions(am_master_tests PRIVATE JucePlugin_Name="Alpha Monster Master" AM_MASTER_TEST_BUILD=1)
+    target_link_libraries(am_master_tests PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_gui_extra)
 endif()

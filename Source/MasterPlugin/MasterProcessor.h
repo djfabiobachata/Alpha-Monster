@@ -101,6 +101,14 @@ private:
     // DSP
     double fs = 44100.0;
     int blockSize = 512;
+   #if AM_MASTER_TEST_BUILD
+public:
+    void debugPoisonDspState() noexcept { comp.debugPoison(); }
+private:
+   #endif
+    /** Clears every DSP state after a non-finite value (real-time safe). */
+    void resetDspState() noexcept;
+
     GraphicEq eq;
     GlueCompressor comp;
     MultibandWidth width;
